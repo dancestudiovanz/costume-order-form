@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <?!= include('Styles'); ?>
+  </head>
+  <body>
+    <div class="app-wrap">
+      <main class="card">
+        <section class="section">
+          <h1 class="title">発表会 衣装申込</h1>
+          <p class="desc">スマホから衣装申込を受付しています。必要項目のみ順に表示されます。</p>
+          <p class="note">※ 総合計 = 衣装代 + 出演費（弁当・うちあげ代は含みません）</p>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">参加者情報</h2>
+          <label class="label" for="primary-name">お名前 <span class="req">必須</span></label>
+          <input id="primary-name" class="input" type="text" list="student-name-list" />
+
+          <label class="label" for="primary-class">通常クラス <span class="req">必須</span></label>
+          <select id="primary-class" class="input"><option value="">選択してください</option></select>
+
+          <label class="label" for="primary-gender">性別 <span class="req">必須</span></label>
+          <select id="primary-gender" class="input"><option value="">選択してください</option></select>
+        </section>
+
+        <section id="primary-normal-section" class="section hidden">
+          <h2 class="section-title">通常衣装</h2>
+          <div id="primary-normal-container"></div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">HIPHOP申込</h2>
+          <p class="label-like">HIPHOP衣装も申し込みますか？</p>
+          <div class="radio-row">
+            <label class="radio-chip"><input type="radio" name="primary-hiphop" value="yes" /><span>申し込む</span></label>
+            <label class="radio-chip"><input type="radio" name="primary-hiphop" value="no" checked /><span>申し込まない</span></label>
+          </div>
+        </section>
+
+        <section id="primary-hiphop-section" class="section hidden">
+          <h2 class="section-title">HIPHOP衣装</h2>
+          <div id="primary-hiphop-container"></div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">兄弟追加</h2>
+          <p class="label-like">ご兄弟の追加申込がありますか？</p>
+          <div class="radio-row">
+            <label class="radio-chip"><input type="radio" name="has-sibling" value="yes" /><span>あり</span></label>
+            <label class="radio-chip"><input type="radio" name="has-sibling" value="no" checked /><span>なし</span></label>
+          </div>
+        </section>
+
+        <section id="additional-section" class="section hidden">
+          <h2 class="section-title">追加の参加者情報</h2>
+          <label class="label" for="additional-name">お名前 <span class="req">必須</span></label>
+          <input id="additional-name" class="input" type="text" list="student-name-list" />
+
+          <label class="label" for="additional-class">通常クラス <span class="req">必須</span></label>
+          <select id="additional-class" class="input"><option value="">選択してください</option></select>
+
+          <label class="label" for="additional-gender">性別 <span class="req">必須</span></label>
+          <select id="additional-gender" class="input"><option value="">選択してください</option></select>
+
+          <section id="additional-normal-section" class="sub-section hidden">
+            <h3 class="sub-title">通常衣装</h3>
+            <div id="additional-normal-container"></div>
+          </section>
+
+          <section class="sub-section">
+            <p class="label-like">HIPHOP衣装も申し込みますか？</p>
+            <div class="radio-row">
+              <label class="radio-chip"><input type="radio" name="additional-hiphop" value="yes" /><span>申し込む</span></label>
+              <label class="radio-chip"><input type="radio" name="additional-hiphop" value="no" checked /><span>申し込まない</span></label>
+            </div>
+          </section>
+
+          <section id="additional-hiphop-section" class="sub-section hidden">
+            <h3 class="sub-title">HIPHOP衣装</h3>
+            <div id="additional-hiphop-container"></div>
+          </section>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">共通項目</h2>
+          <label class="label" for="meal-count">弁当個数</label>
+          <input id="meal-count" class="input" type="number" min="0" step="1" placeholder="0" />
+          <label class="label" for="after-adults">うちあげ大人人数</label>
+          <input id="after-adults" class="input" type="number" min="0" step="1" placeholder="0" />
+          <label class="label" for="after-children">うちあげ子供人数</label>
+          <input id="after-children" class="input" type="number" min="0" step="1" placeholder="0" />
+          <label class="label" for="note">備考</label>
+          <textarea id="note" class="textarea" rows="4"></textarea>
+        </section>
+
+        <section class="section total-box">
+          <h2 class="section-title">金額確認</h2>
+          <div class="total-row"><span>衣装合計</span><strong id="costume-total">0円</strong></div>
+          <div class="total-row"><span>出演費</span><strong id="performance-fee">0円</strong></div>
+          <div class="total-row grand"><span>総合計</span><strong id="grand-total">0円</strong></div>
+        </section>
+
+        <section class="section">
+          <button id="submit-btn" class="submit-btn" type="button">この内容で申し込む</button>
+          <p id="message" class="message" aria-live="polite"></p>
+        </section>
+      </main>
+    </div>
+
+    <datalist id="student-name-list"></datalist>
+
+    <div id="loading" class="loading-overlay hidden">
+      <div class="loading-card">
+        <div class="spinner"></div>
+        <p>処理中です。しばらくお待ちください…</p>
+      </div>
+    </div>
+
+    <?!= include('Script'); ?>
+  </body>
+</html>

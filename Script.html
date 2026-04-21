@@ -1,0 +1,513 @@
+<script>
+(() => {
+  "use strict";
+
+  const FEE_PER_PERSON = 5000;
+  let initial = null;
+  let submitting = false;
+  const el = {};
+
+  document.addEventListener("DOMContentLoaded", init);
+
+  function init() {
+    bindEl();
+    bindEvents();
+    loadInitialData();
+  }
+
+  function bindEl() {
+    el.primaryName = document.getElementById("primary-name");
+    el.primaryClass = document.getElementById("primary-class");
+    el.primaryGender = document.getElementById("primary-gender");
+    el.primaryNormalSection = document.getElementById("primary-normal-section");
+    el.primaryNormalContainer = document.getElementById("primary-normal-container");
+    el.primaryHiphopSection = document.getElementById("primary-hiphop-section");
+    el.primaryHiphopContainer = document.getElementById("primary-hiphop-container");
+
+    el.additionalSection = document.getElementById("additional-section");
+    el.additionalName = document.getElementById("additional-name");
+    el.additionalClass = document.getElementById("additional-class");
+    el.additionalGender = document.getElementById("additional-gender");
+    el.additionalNormalSection = document.getElementById("additional-normal-section");
+    el.additionalNormalContainer = document.getElementById("additional-normal-container");
+    el.additionalHiphopSection = document.getElementById("additional-hiphop-section");
+    el.additionalHiphopContainer = document.getElementById("additional-hiphop-container");
+
+    el.meal = document.getElementById("meal-count");
+    el.afterAdults = document.getElementById("after-adults");
+    el.afterChildren = document.getElementById("after-children");
+    el.note = document.getElementById("note");
+
+    el.costumeTotal = document.getElementById("costume-total");
+    el.performanceFee = document.getElementById("performance-fee");
+    el.grandTotal = document.getElementById("grand-total");
+
+    el.submitBtn = document.getElementById("submit-btn");
+    el.message = document.getElementById("message");
+    el.loading = document.getElementById("loading");
+    el.nameList = document.getElementById("student-name-list");
+  }
+
+  function bindEvents() {
+    el.primaryClass.addEventListener("change", () => { renderPrimaryNormal(); updateTotals(); });
+    el.primaryGender.addEventListener("change", () => { renderPrimaryNormal(); renderPrimaryHiphopIfOpen(); updateTotals(); });
+
+    document.querySelectorAll('input[name="primary-hiphop"]').forEach((r) => {
+      r.addEventListener("change", () => {
+        const on = radio("primary-hiphop") === "yes";
+        show(el.primaryHiphopSection, on);
+        if (on) renderPrimaryHiphop();
+        updateTotals();
+      });
+    });
+
+    document.querySelectorAll('input[name="has-sibling"]').forEach((r) => {
+      r.addEventListener("change", () => {
+        const on = radio("has-sibling") === "yes";
+        show(el.additionalSection, on);
+        if (on) renderAdditionalNormal();
+        if (!on) show(el.additionalHiphopSection, false);
+        updateTotals();
+      });
+    });
+
+    el.additionalClass.addEventListener("change", () => { renderAdditionalNormal(); updateTotals(); });
+    el.additionalGender.addEventListener("change", () => { renderAdditionalNormal(); renderAdditionalHiphopIfOpen(); updateTotals(); });
+
+    document.querySelectorAll('input[name="additional-hiphop"]').forEach((r) => {
+      r.addEventListener("change", () => {
+        const on = radio("has-sibling") === "yes" && radio("additional-hiphop") === "yes";
+        show(el.additionalHiphopSection, on);
+        if (on) renderAdditionalHiphop();
+        updateTotals();
+      });
+    });
+
+    document.addEventListener("change", (e) => {
+      if (e.target.classList.contains("size-select")) {
+        toggleOtherInput(e.target);
+        updateTotals();
+      }
+    });
+
+    document.addEventListener("input", (e) => {
+      if (e.target.classList.contains("other-size-input")) updateTotals();
+    });
+
+    [el.meal, el.afterAdults, el.afterChildren].forEach((input) => {
+      input.addEventListener("input", () => {
+        if (input.value === "") return;
+        if (Number(input.value) < 0 || Number.isNaN(Number(input.value))) input.value = "0";
+      });
+    });
+
+    el.submitBtn.addEventListener("click", onSubmit);
+  }
+
+  function loadInitialData() {
+    setLoading(true, "初期データを読み込んでいます…");
+    google.script.run
+      .withSuccessHandler((data) => {
+        initial = data;
+        fillClassOptions();
+        fillGenderOptions();
+        fillNameDatalist();
+        updateTotals();
+        setLoading(false);
+      })
+      .withFailureHandler((err) => {
+        setLoading(false);
+        msg("初期データ取得エラー: " + errText(err), true);
+      })
+      .getInitialData();
+  }
+
+  function fillClassOptions() {
+    const classes = (initial && initial.normalClasses) || [];
+    [el.primaryClass, el.additionalClass].forEach((sel) => {
+      sel.innerHTML = '<option value="">選択してください</option>';
+      classes.forEach((c) => {
+        const op = document.createElement("option");
+        op.value = c;
+        op.textContent = c;
+        sel.appendChild(op);
+      });
+    });
+  }
+
+  function fillGenderOptions() {
+    const genders = (initial && initial.genders) || [];
+    [el.primaryGender, el.additionalGender].forEach((sel) => {
+      sel.innerHTML = '<option value="">選択してください</option>';
+      genders.forEach((g) => {
+        const op = document.createElement("option");
+        op.value = g;
+        op.textContent = g;
+        sel.appendChild(op);
+      });
+    });
+  }
+
+  function fillNameDatalist() {
+    el.nameList.innerHTML = "";
+    ((initial && initial.roster) || []).forEach((r) => {
+      if (!r.name) return;
+      const op = document.createElement("option");
+      op.value = r.name;
+      el.nameList.appendChild(op);
+    });
+  }
+
+  function renderPrimaryNormal() {
+    const cls = el.primaryClass.value;
+    const gender = el.primaryGender.value;
+    if (!cls || !gender) {
+      el.primaryNormalContainer.innerHTML = "";
+      show(el.primaryNormalSection, false);
+      return;
+    }
+    renderCostumes(el.primaryNormalContainer, cls, gender, "primary", "normal");
+    show(el.primaryNormalSection, true);
+  }
+
+  function renderPrimaryHiphop() {
+    const gender = el.primaryGender.value;
+    if (!gender) {
+      el.primaryHiphopContainer.innerHTML = "";
+      return;
+    }
+    renderCostumes(el.primaryHiphopContainer, initial.hiphopClassName, gender, "primary", "hiphop");
+  }
+
+  function renderPrimaryHiphopIfOpen() {
+    if (radio("primary-hiphop") !== "yes") return;
+    if (!el.primaryGender.value) {
+      el.primaryHiphopContainer.innerHTML = "";
+      show(el.primaryHiphopSection, false);
+      return;
+    }
+    show(el.primaryHiphopSection, true);
+    renderPrimaryHiphop();
+  }
+
+  function renderAdditionalNormal() {
+    const on = radio("has-sibling") === "yes";
+    const cls = el.additionalClass.value;
+    const gender = el.additionalGender.value;
+    if (!on || !cls || !gender) {
+      el.additionalNormalContainer.innerHTML = "";
+      show(el.additionalNormalSection, false);
+      return;
+    }
+    renderCostumes(el.additionalNormalContainer, cls, gender, "additional", "normal");
+    show(el.additionalNormalSection, true);
+  }
+
+  function renderAdditionalHiphop() {
+    const gender = el.additionalGender.value;
+    if (!gender) {
+      el.additionalHiphopContainer.innerHTML = "";
+      return;
+    }
+    renderCostumes(el.additionalHiphopContainer, initial.hiphopClassName, gender, "additional", "hiphop");
+  }
+
+  function renderAdditionalHiphopIfOpen() {
+    const on = radio("has-sibling") === "yes" && radio("additional-hiphop") === "yes";
+    if (!on) return;
+    if (!el.additionalGender.value) {
+      el.additionalHiphopContainer.innerHTML = "";
+      show(el.additionalHiphopSection, false);
+      return;
+    }
+    show(el.additionalHiphopSection, true);
+    renderAdditionalHiphop();
+  }
+
+  function getCostumeItems(className, gender) {
+    const map = (initial && initial.costumeMetaByClassGender) || {};
+    return map[`${(className || "").trim()}||${(gender || "").trim()}`] || [];
+  }
+
+  function renderCostumes(container, className, gender, person, category) {
+    const items = getCostumeItems(className, gender).slice().sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+    const sizeOptions = (initial && initial.sizeOptions) || [];
+    container.innerHTML = "";
+
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "desc";
+      p.textContent = "この条件（クラス・性別）の衣装登録はありません。";
+      container.appendChild(p);
+      return;
+    }
+
+    items.forEach((item) => {
+      const wrap = document.createElement("div");
+      wrap.className = "costume-item";
+
+      const head = document.createElement("div");
+      head.className = "costume-head";
+      head.innerHTML = `<div class="costume-type">${item.costumeType}</div><div class="costume-price">${yen(item.amount)}</div>`;
+      wrap.appendChild(head);
+
+      const name = document.createElement("p");
+      name.className = "costume-name";
+      name.textContent = item.costumeName || "";
+      wrap.appendChild(name);
+
+      if (item.url) {
+        const a = document.createElement("a");
+        a.className = "view-btn";
+        a.href = item.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = "衣装を見る";
+        wrap.appendChild(a);
+      }
+
+      const sel = document.createElement("select");
+      sel.className = "size-select";
+      sel.dataset.person = person;
+      sel.dataset.category = category;
+      sel.dataset.type = item.costumeType;
+      sel.innerHTML = '<option value="">サイズを選択してください</option>';
+      sizeOptions.forEach((s) => {
+        const op = document.createElement("option");
+        op.value = s;
+        op.textContent = s;
+        sel.appendChild(op);
+      });
+      wrap.appendChild(sel);
+
+      const other = document.createElement("input");
+      other.type = "text";
+      other.className = "other-size-input hidden";
+      other.placeholder = "その他サイズを入力";
+      other.dataset.person = person;
+      other.dataset.category = category;
+      other.dataset.type = item.costumeType;
+      wrap.appendChild(other);
+
+      container.appendChild(wrap);
+    });
+  }
+
+  function toggleOtherInput(selectEl) {
+    const parent = selectEl.closest(".costume-item");
+    if (!parent) return;
+    const other = parent.querySelector(".other-size-input");
+    if (!other) return;
+    const isOther = selectEl.value === "その他";
+    show(other, isOther);
+    if (!isOther) other.value = "";
+  }
+
+  function updateTotals() {
+    if (!initial) return renderTotals(0, 0, 0);
+
+    let costumeTotal = 0;
+
+    costumeTotal += sumSelectedCost("primary", "normal", el.primaryClass.value, el.primaryGender.value);
+    if (radio("primary-hiphop") === "yes") {
+      costumeTotal += sumSelectedCost("primary", "hiphop", initial.hiphopClassName, el.primaryGender.value);
+    }
+
+    let personCount = 1;
+    if (radio("has-sibling") === "yes") {
+      personCount = 2;
+      costumeTotal += sumSelectedCost("additional", "normal", el.additionalClass.value, el.additionalGender.value);
+      if (radio("additional-hiphop") === "yes") {
+        costumeTotal += sumSelectedCost("additional", "hiphop", initial.hiphopClassName, el.additionalGender.value);
+      }
+    }
+
+    const performance = personCount * FEE_PER_PERSON;
+    renderTotals(costumeTotal, performance, costumeTotal + performance);
+  }
+
+  function sumSelectedCost(person, category, className, gender) {
+    const items = getCostumeItems(className, gender);
+    if (!items.length) return 0;
+
+    let sum = 0;
+    items.forEach((item) => {
+      const sel = document.querySelector(
+        `.size-select[data-person="${person}"][data-category="${category}"][data-type="${item.costumeType}"]`
+      );
+      const selected = sel ? (sel.value || "").trim() : "";
+      if (selected) sum += Number(item.amount || 0);
+    });
+    return sum;
+  }
+
+  function collectParticipant(personKey) {
+    const isPrimary = personKey === "primary";
+    const name = (isPrimary ? el.primaryName.value : el.additionalName.value).trim();
+    const className = isPrimary ? el.primaryClass.value : el.additionalClass.value;
+    const gender = isPrimary ? el.primaryGender.value : el.additionalGender.value;
+    const hiphopApply = radio(isPrimary ? "primary-hiphop" : "additional-hiphop") === "yes";
+
+    const normalSizes = {};
+    const hiphopSizes = {};
+    const otherSizeTexts = { normal: {}, hiphop: {} };
+
+    collectSize(personKey, "normal", normalSizes, otherSizeTexts.normal);
+    collectSize(personKey, "hiphop", hiphopSizes, otherSizeTexts.hiphop);
+
+    return { name, gender, className, hiphopApply, normalSizes, hiphopSizes, otherSizeTexts };
+  }
+
+  function collectSize(person, category, target, otherTarget) {
+    document.querySelectorAll(`.size-select[data-person="${person}"][data-category="${category}"]`).forEach((sel) => {
+      const type = sel.dataset.type;
+      const value = (sel.value || "").trim();
+      target[type] = value;
+
+      if (value === "その他") {
+        const parent = sel.closest(".costume-item");
+        const other = parent ? parent.querySelector(".other-size-input") : null;
+        otherTarget[type] = other ? (other.value || "").trim() : "";
+      } else {
+        otherTarget[type] = "";
+      }
+    });
+  }
+
+  function onSubmit() {
+    if (submitting) return;
+    clearMsg();
+
+    const hasSibling = radio("has-sibling") === "yes";
+
+    const payload = {
+      primary: collectParticipant("primary"),
+      hasSibling,
+      additional: hasSibling
+        ? collectParticipant("additional")
+        : { name: "", gender: "", className: "", hiphopApply: false, normalSizes: {}, hiphopSizes: {}, otherSizeTexts: { normal: {}, hiphop: {} } },
+      mealCount: toInt(el.meal.value),
+      afterPartyAdults: toInt(el.afterAdults.value),
+      afterPartyChildren: toInt(el.afterChildren.value),
+      note: (el.note.value || "").trim()
+    };
+
+    const errors = validateClient(payload);
+    if (errors.length) return msg(errors[0], true);
+
+    submitting = true;
+    el.submitBtn.disabled = true;
+    setLoading(true, "送信中です…");
+
+    google.script.run
+      .withSuccessHandler((res) => {
+        submitting = false;
+        el.submitBtn.disabled = false;
+        setLoading(false);
+        if (res && res.success) {
+          msg(res.message || "送信しました。", false);
+        } else {
+          msg("送信に失敗しました。", true);
+        }
+      })
+      .withFailureHandler((err) => {
+        submitting = false;
+        el.submitBtn.disabled = false;
+        setLoading(false);
+        msg(errText(err), true);
+      })
+      .submitForm(payload);
+  }
+
+  function validateClient(payload) {
+    const errs = [];
+
+    validateParticipantClient(payload.primary, "参加者情報", errs);
+    if (payload.hasSibling) validateParticipantClient(payload.additional, "追加参加者情報", errs);
+
+    ["mealCount", "afterPartyAdults", "afterPartyChildren"].forEach((k) => {
+      if (Number(payload[k]) < 0) errs.push("数値項目にマイナスは入力できません。");
+    });
+
+    return errs;
+  }
+
+  function validateParticipantClient(p, label, errs) {
+    if (!p.name) errs.push(`${label}のお名前を入力してください。`);
+    if (!p.className) errs.push(`${label}の通常クラスを選択してください。`);
+    if (!p.gender) errs.push(`${label}の性別を選択してください。`);
+
+    const normalItems = getCostumeItems(p.className, p.gender);
+    normalItems.forEach((item) => {
+      const type = item.costumeType;
+      const size = (p.normalSizes[type] || "").trim();
+      if (!size) errs.push(`${label}の通常衣装「${type}」サイズを選択してください。`);
+      if (size === "その他" && !(p.otherSizeTexts.normal[type] || "").trim()) {
+        errs.push(`${label}の通常衣装「${type}」でその他サイズ内容を入力してください。`);
+      }
+    });
+
+    if (p.hiphopApply) {
+      const hipItems = getCostumeItems(initial.hiphopClassName, p.gender);
+      hipItems.forEach((item) => {
+        const type = item.costumeType;
+        const size = (p.hiphopSizes[type] || "").trim();
+        if (!size) errs.push(`${label}のHIPHOP衣装「${type}」サイズを選択してください。`);
+        if (size === "その他" && !(p.otherSizeTexts.hiphop[type] || "").trim()) {
+          errs.push(`${label}のHIPHOP衣装「${type}」でその他サイズ内容を入力してください。`);
+        }
+      });
+    }
+  }
+
+  function renderTotals(costume, fee, total) {
+    el.costumeTotal.textContent = yen(costume);
+    el.performanceFee.textContent = yen(fee);
+    el.grandTotal.textContent = yen(total);
+  }
+
+  function show(target, on) {
+    if (!target) return;
+    target.classList.toggle("hidden", !on);
+  }
+
+  function setLoading(on, text) {
+    show(el.loading, on);
+    const p = el.loading.querySelector("p");
+    if (p && text) p.textContent = text;
+  }
+
+  function radio(name) {
+    const checked = document.querySelector(`input[name="${name}"]:checked`);
+    return checked ? checked.value : "";
+  }
+
+  function yen(v) {
+    return Number(v || 0).toLocaleString("ja-JP") + "円";
+  }
+
+  function toInt(v) {
+    const n = Number((v || "").trim());
+    if (Number.isNaN(n) || n < 0) return 0;
+    return Math.floor(n);
+  }
+
+  function msg(text, isErr) {
+    el.message.textContent = text || "";
+    el.message.classList.remove("error", "success");
+    el.message.classList.add(isErr ? "error" : "success");
+  }
+
+  function clearMsg() {
+    el.message.textContent = "";
+    el.message.classList.remove("error", "success");
+  }
+
+  function errText(e) {
+    if (!e) return "不明なエラーです。";
+    if (typeof e === "string") return e;
+    if (e.message) return e.message;
+    return JSON.stringify(e);
+  }
+})();
+</script>
