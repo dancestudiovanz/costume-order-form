@@ -3,15 +3,24 @@
   "use strict";
 
   const FEE_PER_PERSON = 5000;
+  const FALLBACK_CLASSES = ["幼児", "低学年", "水曜can", "金曜can", "vanZ"];
+  const FALLBACK_GENDERS = ["男", "女"];
   let initial = null;
   let submitting = false;
   const el = {};
 
-  document.addEventListener("DOMContentLoaded", init);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 
   function init() {
     bindEl();
     bindEvents();
+    // サーバー応答前でもクラス・性別は選択可能にする
+    fillClassOptions(FALLBACK_CLASSES);
+    fillGenderOptions(FALLBACK_GENDERS);
     loadInitialData();
   }
 
@@ -108,23 +117,35 @@
     setLoading(true, "初期データを読み込んでいます…");
     google.script.run
       .withSuccessHandler((data) => {
-        initial = data;
-        fillClassOptions();
-        fillGenderOptions();
-        fillNameDatalist();
-        updateTotals();
-        setLoading(false);
+        try {
+          initial = data || {};
+          fillClassOptions(initial.normalClasses);
+          fillGenderOptions(initial.genders);
+          fillNameDatalist();
+          updateTotals();
+          if (initial.error) {
+            msg("初期データの一部取得に失敗しました: " + initial.error, true);
+          }
+        } catch (e) {
+          msg("初期表示エラー: " + errText(e), true);
+        } finally {
+          setLoading(false);
+        }
       })
       .withFailureHandler((err) => {
         setLoading(false);
+        fillClassOptions(FALLBACK_CLASSES);
+        fillGenderOptions(FALLBACK_GENDERS);
         msg("初期データ取得エラー: " + errText(err), true);
       })
       .getInitialData();
   }
 
-  function fillClassOptions() {
-    const classes = (initial && initial.normalClasses) || [];
+  function fillClassOptions(list) {
+    const classes = (list && list.length) ? list : FALLBACK_CLASSES;
     [el.primaryClass, el.additionalClass].forEach((sel) => {
+      if (!sel) return;
+      const current = sel.value;
       sel.innerHTML = '<option value="">選択してください</option>';
       classes.forEach((c) => {
         const op = document.createElement("option");
@@ -132,12 +153,15 @@
         op.textContent = c;
         sel.appendChild(op);
       });
+      if (current) sel.value = current;
     });
   }
 
-  function fillGenderOptions() {
-    const genders = (initial && initial.genders) || [];
+  function fillGenderOptions(list) {
+    const genders = (list && list.length) ? list : FALLBACK_GENDERS;
     [el.primaryGender, el.additionalGender].forEach((sel) => {
+      if (!sel) return;
+      const current = sel.value;
       sel.innerHTML = '<option value="">選択してください</option>';
       genders.forEach((g) => {
         const op = document.createElement("option");
@@ -145,6 +169,7 @@
         op.textContent = g;
         sel.appendChild(op);
       });
+      if (current) sel.value = current;
     });
   }
 
@@ -231,7 +256,7 @@
 
   function renderCostumes(container, className, gender, person, category) {
     const items = getCostumeItems(className, gender).slice().sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
-    const sizeOptions = (initial && initial.sizeOptions) || [];
+    const fallbackSizes = (initial && initial.sizeOptions) || [];
     container.innerHTML = "";
 
     if (!items.length) {
@@ -266,18 +291,28 @@
         wrap.appendChild(a);
       }
 
+      const sizeOptions = (item.availableSizes && item.availableSizes.length)
+        ? item.availableSizes
+        : fallbackSizes;
+
       const sel = document.createElement("select");
       sel.className = "size-select";
       sel.dataset.person = person;
       sel.dataset.category = category;
       sel.dataset.type = item.costumeType;
-      sel.innerHTML = '<option value="">サイズを選択してください</option>';
-      sizeOptions.forEach((s) => {
-        const op = document.createElement("option");
-        op.value = s;
-        op.textContent = s;
-        sel.appendChild(op);
-      });
+
+      if (!sizeOptions.length) {
+        sel.innerHTML = '<option value="">選択可能なサイズがありません</option>';
+        sel.disabled = true;
+      } else {
+        sel.innerHTML = '<option value="">サイズを選択してください</option>';
+        sizeOptions.forEach((s) => {
+          const op = document.createElement("option");
+          op.value = s;
+          op.textContent = s;
+          sel.appendChild(op);
+        });
+      }
       wrap.appendChild(sel);
 
       const other = document.createElement("input");
@@ -441,7 +476,14 @@
     normalItems.forEach((item) => {
       const type = item.costumeType;
       const size = (p.normalSizes[type] || "").trim();
+      const allowed = (item.availableSizes && item.availableSizes.length)
+        ? item.availableSizes
+        : ((initial && initial.sizeOptions) || []);
+      if (!allowed.length) errs.push(`${label}の通常衣装「${type}」に選択可能なサイズがありません。`);
       if (!size) errs.push(`${label}の通常衣装「${type}」サイズを選択してください。`);
+      if (size && allowed.length && allowed.indexOf(size) === -1) {
+        errs.push(`${label}の通常衣装「${type}」で選択できないサイズです: ${size}`);
+      }
       if (size === "その他" && !(p.otherSizeTexts.normal[type] || "").trim()) {
         errs.push(`${label}の通常衣装「${type}」でその他サイズ内容を入力してください。`);
       }
@@ -452,7 +494,14 @@
       hipItems.forEach((item) => {
         const type = item.costumeType;
         const size = (p.hiphopSizes[type] || "").trim();
+        const allowed = (item.availableSizes && item.availableSizes.length)
+          ? item.availableSizes
+          : ((initial && initial.sizeOptions) || []);
+        if (!allowed.length) errs.push(`${label}のHIPHOP衣装「${type}」に選択可能なサイズがありません。`);
         if (!size) errs.push(`${label}のHIPHOP衣装「${type}」サイズを選択してください。`);
+        if (size && allowed.length && allowed.indexOf(size) === -1) {
+          errs.push(`${label}のHIPHOP衣装「${type}」で選択できないサイズです: ${size}`);
+        }
         if (size === "その他" && !(p.otherSizeTexts.hiphop[type] || "").trim()) {
           errs.push(`${label}のHIPHOP衣装「${type}」でその他サイズ内容を入力してください。`);
         }

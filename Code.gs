@@ -2,7 +2,7 @@
  * 発表会 衣装申込 Webアプリ（男女分岐対応版）
  */
 
-const SPREADSHEET_ID = ""; // バインド型なら空文字のままでOK
+const SPREADSHEET_ID = ""; // バインド型なら空文字のままでOK（このスプシに紐づくGASなら空で動作）
 
 const SHEET = {
   ROSTER: "名簿",
@@ -18,6 +18,17 @@ const GENDERS = ["男", "女"];
 const HIPHOP = "HIPHOP";
 const COSTUME_TYPES = ["セットアップ", "トップス", "パンツ"];
 const SIZE_OPTIONS = ["110", "120", "130", "140", "150", "160", "170", "180", "S", "M", "L", "その他"];
+const SIZE_MARK_TRUE = {
+  "1": true,
+  "○": true,
+  "〇": true,
+  "◯": true,
+  "o": true,
+  "true": true,
+  "yes": true,
+  "あり": true,
+  "可": true
+};
 const FEE_PER_PERSON = 5000;
 
 function doGet() {
@@ -33,27 +44,47 @@ function include(name) {
 
 /** 初期データ取得 */
 function getInitialData() {
-  const rosterRows = getRowsAsObjects_(SHEET.ROSTER);
-  const masterRows = getCostumeMasterRows_();
+  try {
+    const rosterRows = getRowsAsObjects_(SHEET.ROSTER);
+    let costumeMetaByClassGender = {};
+    try {
+      const masterRows = getCostumeMasterRows_();
+      costumeMetaByClassGender = buildCostumeMap_(masterRows);
+    } catch (masterErr) {
+      // マスタ読取失敗でもクラス・性別は返す
+      costumeMetaByClassGender = {};
+    }
 
-  return {
-    normalClasses: NORMAL_CLASSES,
-    genders: GENDERS,
-    hiphopClassName: HIPHOP,
-    sizeOptions: SIZE_OPTIONS,
-    roster: rosterRows.map((r) => ({
-      studentId: s_(r["生徒ID"]),
-      order: n_(r["表示順"]),
-      name: s_(r["生徒名"]),
-      gender: s_(r["性別"]),
-      furigana: s_(r["ふりがな"]),
-      normalClass: s_(r["通常クラス"]),
-      hasHipHop: s_(r["HIPHOP在籍"]),
-      status: s_(r["在籍状況"]),
-      note: s_(r["備考"])
-    })),
-    costumeMetaByClassGender: buildCostumeMap_(masterRows)
-  };
+    return {
+      normalClasses: NORMAL_CLASSES.slice(),
+      genders: GENDERS.slice(),
+      hiphopClassName: HIPHOP,
+      sizeOptions: SIZE_OPTIONS.slice(),
+      roster: rosterRows.map((r) => ({
+        studentId: s_(r["生徒ID"]),
+        order: n_(r["表示順"]),
+        name: s_(r["生徒名"]),
+        gender: s_(r["性別"]),
+        furigana: s_(r["ふりがな"]),
+        normalClass: s_(r["通常クラス"]),
+        hasHipHop: s_(r["HIPHOP在籍"]),
+        status: s_(r["在籍状況"]),
+        note: s_(r["備考"])
+      })),
+      costumeMetaByClassGender: costumeMetaByClassGender
+    };
+  } catch (e) {
+    // 最低限クラス・性別は返す（フォーム操作不能を防ぐ）
+    return {
+      normalClasses: NORMAL_CLASSES.slice(),
+      genders: GENDERS.slice(),
+      hiphopClassName: HIPHOP,
+      sizeOptions: SIZE_OPTIONS.slice(),
+      roster: [],
+      costumeMetaByClassGender: {},
+      error: String(e && e.message ? e.message : e)
+    };
+  }
 }
 
 /** 送信 */
@@ -178,11 +209,13 @@ function rebuildPersonalList() {
   }
 }
 
-/** 発注集計再構築（クラス×性別×衣装種別×サイズ） */
+/** 発注集計再構築（クラス名×性別×衣装種別 / サイズ列横持ち） */
 function rebuildOrderSummary() {
   const personalRows = getRowsAsObjects_(SHEET.PERSONAL);
   const summarySheet = getSheet_(SHEET.SUMMARY);
+  const headers = ["クラス名", "性別", "衣装種別"].concat(SIZE_OPTIONS);
 
+  ensureHeaderRow_(summarySheet, headers);
   clearBody_(summarySheet);
   if (!personalRows.length) return;
 
@@ -201,16 +234,53 @@ function rebuildOrderSummary() {
     addCount_(counter, HIPHOP, gender, "パンツ", s_(r["HIPHOPパンツサイズ"]));
   });
 
-  const rows = Object.keys(counter).map((k) => {
-    const [className, gender, type, size] = k.split("||");
-    return [className, gender, type, size, counter[k]];
+  const groupKeys = {};
+  Object.keys(counter).forEach((k) => {
+    const [className, gender, type] = k.split("||");
+    const groupKey = [className, gender, type].join("||");
+    if (!groupKeys[groupKey]) groupKeys[groupKey] = {};
+    const size = k.split("||")[3];
+    groupKeys[groupKey][size] = counter[k];
   });
 
-  rows.sort((a, b) => [a[0], a[1], a[2], a[3]].join("|").localeCompare([b[0], b[1], b[2], b[3]].join("|"), "ja"));
+  const rows = Object.keys(groupKeys).map((groupKey) => {
+    const [className, gender, type] = groupKey.split("||");
+    const sizeCounts = groupKeys[groupKey];
+    return [className, gender, type].concat(SIZE_OPTIONS.map((size) => sizeCounts[size] || 0));
+  });
+
+  rows.sort((a, b) => [a[0], a[1], a[2]].join("|").localeCompare([b[0], b[1], b[2]].join("|"), "ja"));
 
   if (rows.length) {
     summarySheet.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
   }
+}
+
+/**
+ * 初回セットアップ用:
+ * - 衣装マスタへサイズ列（110〜180 / S / M / L / その他）を追加
+ * - 発注集計のヘッダーを横持ち形式へ更新
+ * Apps Script エディタから実行してください。
+ */
+function setupSizeColumns() {
+  const masterSheet = getSheet_(SHEET.MASTER);
+  const lastCol = Math.max(masterSheet.getLastColumn(), 1);
+  const masterHeaders = masterSheet.getRange(1, 1, 1, lastCol).getValues()[0].map((h) => s_(h));
+  const filledCount = masterHeaders.filter(Boolean).length;
+  const missing = SIZE_OPTIONS.filter((size) => masterHeaders.indexOf(size) === -1);
+
+  if (missing.length) {
+    const nextCol = filledCount + 1;
+    masterSheet.getRange(1, nextCol, 1, missing.length).setValues([missing]);
+  }
+
+  const summarySheet = getSheet_(SHEET.SUMMARY);
+  ensureHeaderRow_(summarySheet, ["クラス名", "性別", "衣装種別"].concat(SIZE_OPTIONS));
+  rebuildOrderSummary();
+  return {
+    masterAddedColumns: missing,
+    message: "サイズ列と発注集計ヘッダーを更新しました。衣装マスタの各行に存在するサイズへ「○」を入れてください。"
+  };
 }
 
 /** 印刷用一覧再構築 */
@@ -363,6 +433,9 @@ function validateParticipant_(p, costumeMap, label) {
     const type = m.costumeType;
     const size = s_(p.normalSizes[type]);
     if (!size) throw new Error(`${label}の通常衣装「${type}」サイズを選択してください。`);
+    if (!isAllowedSize_(m.availableSizes, size)) {
+      throw new Error(`${label}の通常衣装「${type}」で選択できないサイズです: ${size}`);
+    }
     if (size === "その他" && !s_(p.otherSizeTexts.normal[type])) {
       throw new Error(`${label}の通常衣装「${type}」のその他サイズ内容を入力してください。`);
     }
@@ -374,6 +447,9 @@ function validateParticipant_(p, costumeMap, label) {
       const type = m.costumeType;
       const size = s_(p.hiphopSizes[type]);
       if (!size) throw new Error(`${label}のHIPHOP衣装「${type}」サイズを選択してください。`);
+      if (!isAllowedSize_(m.availableSizes, size)) {
+        throw new Error(`${label}のHIPHOP衣装「${type}」で選択できないサイズです: ${size}`);
+      }
       if (size === "その他" && !s_(p.otherSizeTexts.hiphop[type])) {
         throw new Error(`${label}のHIPHOP衣装「${type}」のその他サイズ内容を入力してください。`);
       }
@@ -463,16 +539,49 @@ function addOtherSizeNotes_(arr, p, labelName) {
 }
 
 function getCostumeMasterRows_() {
-  return getRowsAsObjects_(SHEET.MASTER).map((r) => ({
-    className: s_(r["クラス"]),
-    gender: s_(r["性別"]),
-    costumeType: s_(r["衣装種別"]),
-    costumeName: s_(r["衣装名"]),
-    url: s_(r["URL"]),
-    amount: n_(r["金額"]),
-    order: n_(r["表示順"]),
-    note: s_(r["備考"])
-  }));
+  const sheet = getSheet_(SHEET.MASTER);
+  const values = sheet.getDataRange().getValues();
+  if (values.length <= 1) return [];
+
+  const headers = values[0].map((h) => s_(h));
+  const hasSizeColumns = SIZE_OPTIONS.some((size) => headers.indexOf(size) !== -1);
+
+  return values.slice(1).map((row) => {
+    const obj = {};
+    headers.forEach((h, i) => (obj[h] = row[i]));
+    return {
+      className: s_(obj["クラス"]),
+      gender: s_(obj["性別"]),
+      costumeType: s_(obj["衣装種別"]),
+      costumeName: s_(obj["衣装名"]),
+      url: s_(obj["URL"]),
+      amount: n_(obj["金額"]),
+      order: n_(obj["表示順"]),
+      note: s_(obj["備考"]),
+      availableSizes: parseAvailableSizes_(obj, hasSizeColumns)
+    };
+  });
+}
+
+function parseAvailableSizes_(rowObj, hasSizeColumns) {
+  if (!hasSizeColumns) return SIZE_OPTIONS.slice();
+
+  const available = SIZE_OPTIONS.filter((size) => isSizeMarked_(rowObj[size]));
+  return available;
+}
+
+function isSizeMarked_(v) {
+  const t = s_(v).toLowerCase();
+  if (!t) return false;
+  if (SIZE_MARK_TRUE[t] || SIZE_MARK_TRUE[s_(v)]) return true;
+  // プルダウンで○以外の表示でも、明確な否定以外は「あり」とみなす
+  if (["×", "x", "0", "false", "なし", "-", "no", "不可"].indexOf(t) !== -1) return false;
+  return true;
+}
+
+function isAllowedSize_(availableSizes, size) {
+  const list = availableSizes && availableSizes.length ? availableSizes : [];
+  return list.indexOf(s_(size)) !== -1;
 }
 
 function buildCostumeMap_(rows) {
@@ -487,7 +596,8 @@ function buildCostumeMap_(rows) {
       url: r.url,
       amount: r.amount,
       order: r.order,
-      note: r.note
+      note: r.note,
+      availableSizes: (r.availableSizes || []).slice()
     });
   });
   Object.keys(map).forEach((k) => map[k].sort((a, b) => a.order - b.order));
@@ -530,6 +640,19 @@ function clearBody_(sheet) {
   if (lastRow > 1 && lastCol > 0) {
     sheet.getRange(2, 1, lastRow - 1, lastCol).clearContent();
   }
+}
+
+function ensureHeaderRow_(sheet, headers) {
+  const current = sheet.getRange(1, 1, 1, Math.max(headers.length, sheet.getLastColumn() || 1)).getValues()[0]
+    .map((h) => s_(h));
+  const same = headers.length === current.filter(Boolean).length &&
+    headers.every((h, i) => h === current[i]);
+  if (same) return;
+
+  if (sheet.getLastColumn() > headers.length) {
+    sheet.getRange(1, 1, 1, sheet.getLastColumn()).clearContent();
+  }
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
 }
 
 function getSheet_(name) {
